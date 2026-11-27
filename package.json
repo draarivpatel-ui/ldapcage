@@ -1,0 +1,69 @@
+{
+  "name": "ldapcage",
+  "version": "1.0.0",
+  "description": "Zero-dependency LDAP injection firewall, RFC 4514 DN guard, RFC 4515 filter auditor, and RFC 4516 URL validator for Node.js",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/draarivpatel-ui/ldapcage.git"
+  },
+  "homepage": "https://github.com/draarivpatel-ui/ldapcage#readme",
+  "bugs": {
+    "url": "https://github.com/draarivpatel-ui/ldapcage/issues"
+  },
+  "type": "module",
+  "main": "./cjs/index.cjs",
+  "module": "./src/index.mjs",
+  "types": "./types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "import": "./src/index.mjs",
+      "require": "./cjs/index.cjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "ldapcage": "bin/ldapcage.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "cjs",
+    "types",
+    "docs",
+    "examples",
+    "README.md",
+    "SECURITY.md",
+    "CONTRIBUTING.md",
+    "CODE_OF_CONDUCT.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build:cjs": "node scripts/build-cjs.mjs",
+    "check:cjs": "node scripts/build-cjs.mjs --check",
+    "smoke": "node scripts/cli-smoke.mjs",
+    "test": "node scripts/run-tests.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "security",
+    "ldap",
+    "ldap-injection",
+    "active-directory",
+    "openldap",
+    "rfc4514",
+    "rfc4515",
+    "rfc4516",
+    "cwe-90",
+    "zero-dependency",
+    "firewall",
+    "nodejs"
+  ],
+  "license": "MIT",
+  "sideEffects": false,
+  "dependencies": {},
+  "devDependencies": {}
+}
