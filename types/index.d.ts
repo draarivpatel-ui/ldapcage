@@ -69,6 +69,7 @@ export interface LdapPolicyFields {
   allowLdapi: boolean;
   allowMissingUrlHost: boolean;
   allowUrlExtensions: boolean;
+  allowCriticalUrlExtensions: boolean;
   maxUrlLength: number;
   maxUrlAttributes: number;
   allowPrivateHosts: boolean;
@@ -109,6 +110,7 @@ export class LdapPolicy implements LdapPolicyFields {
   readonly allowLdapi: boolean;
   readonly allowMissingUrlHost: boolean;
   readonly allowUrlExtensions: boolean;
+  readonly allowCriticalUrlExtensions: boolean;
   readonly maxUrlLength: number;
   readonly maxUrlAttributes: number;
   readonly allowPrivateHosts: boolean;

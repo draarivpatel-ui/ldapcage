@@ -108,6 +108,48 @@ export function attributeBaseName(name) {
   return canonical.split(';')[0];
 }
 
+const ATTRIBUTE_OID_ALIASES = Object.freeze(Object.assign(nullObject(), {
+  '2.5.4.0': 'objectclass',
+  '2.5.4.3': 'cn',
+  '2.5.4.35': 'userpassword',
+  '2.5.4.49': 'distinguishedname',
+  '0.9.2342.19200300.100.1.1': 'uid',
+  '0.9.2342.19200300.100.1.3': 'mail',
+  '0.9.2342.19200300.100.1.25': 'dc',
+  '1.2.840.113556.1.2.102': 'memberof',
+  '1.2.840.113556.1.4.90': 'unicodepwd',
+  '1.2.840.113556.1.4.221': 'samaccountname',
+  '1.2.840.113556.1.4.656': 'userprincipalname'
+}));
+
+const ATTRIBUTE_ALIAS_TO_OID = Object.freeze(Object.assign(nullObject(), Object.fromEntries(Object.entries(ATTRIBUTE_OID_ALIASES).map(([oid, name]) => [name, oid]))));
+
+export function attributeSecurityBaseName(name) {
+  const base = attributeBaseName(name);
+  if (base === null) return null;
+  return ATTRIBUTE_OID_ALIASES[base] || base;
+}
+
+export function attributeSecurityKeys(name) {
+  const canonical = canonicalizeAttributeName(name);
+  if (canonical === null) return [];
+  const parts = canonical.split(';');
+  const base = parts[0];
+  const optionSuffix = parts.length > 1 ? ';' + parts.slice(1).join(';') : '';
+  const keys = new Set([canonical, base]);
+  const descriptor = ATTRIBUTE_OID_ALIASES[base];
+  if (descriptor !== undefined) {
+    keys.add(descriptor);
+    if (optionSuffix !== '') keys.add(descriptor + optionSuffix);
+  }
+  const oid = ATTRIBUTE_ALIAS_TO_OID[base];
+  if (oid !== undefined) {
+    keys.add(oid);
+    if (optionSuffix !== '') keys.add(oid + optionSuffix);
+  }
+  return [...keys];
+}
+
 export function validateMatchingRule(name) {
   return validateAttributeType(name);
 }
@@ -118,7 +160,7 @@ export function canonicalizeMatchingRule(name) {
 
 export function isPrototypePollutionName(name) {
   const lower = String(name).toLowerCase();
-  return lower === '__proto__' || lower === 'constructor' || lower === 'prototype';
+  return lower === '__proto__' || lower === 'constructor' || lower === 'prototype' || lower === 'tostring' || lower === 'valueof';
 }
 
 export function controlOrBidiCodePoint(character) {

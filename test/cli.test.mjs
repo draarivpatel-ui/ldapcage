@@ -210,3 +210,15 @@ test('CLI stderr does not expose raw control characters from arguments', () => {
   const result = run(['bad\u0007command']);
   assert.equal(result.stderr.includes('\u0007'), false);
 });
+
+test('Unicode line and paragraph separators are stripped from error output', () => {
+  const result = run(['bad\u2028mid\u2029command']);
+  assert.equal(result.stderr.includes('\u2028'), false);
+  assert.equal(result.stderr.includes('\u2029'), false);
+});
+
+test('standard input is capped before parsing', () => {
+  const result = run(['escape-filter', '-'], { input: 'a'.repeat(1024 * 1024 + 1) });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /1048576 byte limit/);
+});

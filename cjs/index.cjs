@@ -37,6 +37,7 @@ const LDAPCAGE_FINDING_CODES = Object.freeze({
   FILTER_ATTRIBUTE_NOT_ALLOWED: 'LDAPCAGE_FILTER_ATTRIBUTE_NOT_ALLOWED',
   FILTER_PROTOTYPE_POLLUTION_ATTRIBUTE: 'LDAPCAGE_FILTER_PROTOTYPE_POLLUTION_ATTRIBUTE',
   FILTER_EXTENSIBLE_MATCH_DENIED: 'LDAPCAGE_FILTER_EXTENSIBLE_MATCH_DENIED',
+  FILTER_EXTENSIBLE_MATCH_NO_ATTRIBUTE: 'LDAPCAGE_FILTER_EXTENSIBLE_MATCH_NO_ATTRIBUTE',
   FILTER_DN_MATCHING_DENIED: 'LDAPCAGE_FILTER_DN_MATCHING_DENIED',
   FILTER_MATCHING_RULE_NOT_ALLOWED: 'LDAPCAGE_FILTER_MATCHING_RULE_NOT_ALLOWED',
   FILTER_DANGEROUS_MATCHING_RULE: 'LDAPCAGE_FILTER_DANGEROUS_MATCHING_RULE',
@@ -68,6 +69,8 @@ const LDAPCAGE_FINDING_CODES = Object.freeze({
   URL_NUMERIC_HOST_ENCODING: 'LDAPCAGE_URL_NUMERIC_HOST_ENCODING',
   URL_INTERNATIONALIZED_HOST: 'LDAPCAGE_URL_INTERNATIONALIZED_HOST',
   URL_EXTENSION_DENIED: 'LDAPCAGE_URL_EXTENSION_DENIED',
+  URL_CRITICAL_EXTENSION_DENIED: 'LDAPCAGE_URL_CRITICAL_EXTENSION_DENIED',
+  URL_NONSTANDARD_PORT: 'LDAPCAGE_URL_NONSTANDARD_PORT',
   URL_TOO_MANY_ATTRIBUTES: 'LDAPCAGE_URL_TOO_MANY_ATTRIBUTES',
   FINDINGS_CAP: 'LDAPCAGE_FINDINGS_CAP'
 });
@@ -224,6 +227,48 @@ function attributeBaseName(name) {
   return canonical.split(';')[0];
 }
 
+const ATTRIBUTE_OID_ALIASES = Object.freeze(Object.assign(nullObject(), {
+  '2.5.4.0': 'objectclass',
+  '2.5.4.3': 'cn',
+  '2.5.4.35': 'userpassword',
+  '2.5.4.49': 'distinguishedname',
+  '0.9.2342.19200300.100.1.1': 'uid',
+  '0.9.2342.19200300.100.1.3': 'mail',
+  '0.9.2342.19200300.100.1.25': 'dc',
+  '1.2.840.113556.1.2.102': 'memberof',
+  '1.2.840.113556.1.4.90': 'unicodepwd',
+  '1.2.840.113556.1.4.221': 'samaccountname',
+  '1.2.840.113556.1.4.656': 'userprincipalname'
+}));
+
+const ATTRIBUTE_ALIAS_TO_OID = Object.freeze(Object.assign(nullObject(), Object.fromEntries(Object.entries(ATTRIBUTE_OID_ALIASES).map(([oid, name]) => [name, oid]))));
+
+function attributeSecurityBaseName(name) {
+  const base = attributeBaseName(name);
+  if (base === null) return null;
+  return ATTRIBUTE_OID_ALIASES[base] || base;
+}
+
+function attributeSecurityKeys(name) {
+  const canonical = canonicalizeAttributeName(name);
+  if (canonical === null) return [];
+  const parts = canonical.split(';');
+  const base = parts[0];
+  const optionSuffix = parts.length > 1 ? ';' + parts.slice(1).join(';') : '';
+  const keys = new Set([canonical, base]);
+  const descriptor = ATTRIBUTE_OID_ALIASES[base];
+  if (descriptor !== undefined) {
+    keys.add(descriptor);
+    if (optionSuffix !== '') keys.add(descriptor + optionSuffix);
+  }
+  const oid = ATTRIBUTE_ALIAS_TO_OID[base];
+  if (oid !== undefined) {
+    keys.add(oid);
+    if (optionSuffix !== '') keys.add(oid + optionSuffix);
+  }
+  return [...keys];
+}
+
 function validateMatchingRule(name) {
   return validateAttributeType(name);
 }
@@ -234,7 +279,7 @@ function canonicalizeMatchingRule(name) {
 
 function isPrototypePollutionName(name) {
   const lower = String(name).toLowerCase();
-  return lower === '__proto__' || lower === 'constructor' || lower === 'prototype';
+  return lower === '__proto__' || lower === 'constructor' || lower === 'prototype' || lower === 'tostring' || lower === 'valueof';
 }
 
 function controlOrBidiCodePoint(character) {
@@ -302,6 +347,8 @@ __exports["validateAttributeDescription"] = validateAttributeDescription;
 __exports["canonicalizeAttributeType"] = canonicalizeAttributeType;
 __exports["canonicalizeAttributeName"] = canonicalizeAttributeName;
 __exports["attributeBaseName"] = attributeBaseName;
+__exports["attributeSecurityBaseName"] = attributeSecurityBaseName;
+__exports["attributeSecurityKeys"] = attributeSecurityKeys;
 __exports["validateMatchingRule"] = validateMatchingRule;
 __exports["canonicalizeMatchingRule"] = canonicalizeMatchingRule;
 __exports["isPrototypePollutionName"] = isPrototypePollutionName;
@@ -364,6 +411,7 @@ const BOOLEAN_KEYS = new Set([
   'allowLdapi',
   'allowMissingUrlHost',
   'allowUrlExtensions',
+  'allowCriticalUrlExtensions',
   'allowPrivateHosts',
   'allowLoopbackHosts',
   'allowLinkLocalHosts',
@@ -474,6 +522,7 @@ const BASE_FIELDS = Object.freeze({
   allowLdapi: false,
   allowMissingUrlHost: false,
   allowUrlExtensions: false,
+  allowCriticalUrlExtensions: false,
   maxUrlLength: 2048,
   maxUrlAttributes: 64,
   allowPrivateHosts: false,
@@ -583,7 +632,7 @@ return __exports;
 const __ldapcageModule3 = (() => {
 const { LDAPCAGE_ERROR_CODES, LDAPCAGE_FINDING_CODES, LdapCageError } = __ldapcageModule0;
 const { resolvePolicy } = __ldapcageModule2;
-const { assertString, attributeBaseName, bytesToHex, canonicalizeAttributeName, canonicalizeAttributeType, decodeUtf8, deepFreeze, hasBlockingFinding, hasControlOrBidi, isHexDigit, isPrototypePollutionName, makeFinding, normalizeScalar, nullObject, pushFinding, stringToBytes, validateAttributeType } = __ldapcageModule1;
+const { assertString, attributeSecurityBaseName, attributeSecurityKeys, bytesToHex, canonicalizeAttributeType, decodeUtf8, deepFreeze, hasBlockingFinding, hasControlOrBidi, isHexDigit, isPrototypePollutionName, makeFinding, normalizeScalar, nullObject, pushFinding, stringToBytes, validateAttributeType } = __ldapcageModule1;
 const PARSER_INPUT_LIMIT = 1024 * 1024;
 const ESCAPABLE_DN_CHARACTERS = new Set([' ', '"', '\\', '+', ',', ';', '<', '>', '=', '#']);
 
@@ -741,9 +790,9 @@ function canonicalByteValue(bytes) {
 
 function canonicalRdn(rdn) {
   return rdn.components
-    .map((component) => ({ key: component.attributeKey, hex: component.valueHex, bytes: component.valueBytes }))
+    .map((component) => ({ key: component.attributeKey, hex: component.valueHex, bytes: component.valueBytes, hexValue: component.hexValue }))
     .sort((left, right) => (left.key + '=' + left.hex).localeCompare(right.key + '=' + right.hex))
-    .map((component) => component.key + '=' + canonicalByteValue(component.bytes))
+    .map((component) => component.key + '=' + (component.hexValue ? '#' + component.hex.toUpperCase() : canonicalByteValue(component.bytes)))
     .join('+');
 }
 
@@ -785,7 +834,7 @@ function escapeDnValue(value) {
 }
 
 function componentKey(component) {
-  return component.attributeKey + '=' + component.valueHex;
+  return component.attributeKey + '=' + (component.hexValue ? 'ber:' : 'string:') + component.valueHex;
 }
 
 function rdnEquals(left, right) {
@@ -823,18 +872,19 @@ function auditDnAttributes(parsed, policy, findings, state) {
   const sensitive = addPolicySet(policy, 'sensitiveAttributes');
   for (const rdn of parsed.rdns) {
     for (const component of rdn.components) {
-      const key = component.attributeKey;
-      const base = attributeBaseName(key);
+      const keys = attributeSecurityKeys(component.attribute);
+      const base = attributeSecurityBaseName(component.attribute);
+      const matches = (set) => keys.some((key) => set.has(key));
       if (isPrototypePollutionName(base)) {
-        pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.DN_PROTOTYPE_POLLUTION_ATTRIBUTE, 'critical', 'DN attribute name can mutate object prototypes in downstream JavaScript code', { offset: component.start, attribute: component.attribute }), policy.maxFindings, state);
+        pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.DN_PROTOTYPE_POLLUTION_ATTRIBUTE, 'critical', 'DN attribute name can mutate object prototypes or object methods in downstream JavaScript code', { offset: component.start, attribute: component.attribute }), policy.maxFindings, state);
       }
-      if (denied.has(key) || denied.has(base)) {
+      if (matches(denied)) {
         pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.DN_ATTRIBUTE_DENIED, 'critical', 'DN attribute is denied by policy', { offset: component.start, attribute: component.attribute }), policy.maxFindings, state);
       }
-      if (allowed !== null && !allowed.has(key) && !allowed.has(base)) {
+      if (allowed !== null && !matches(allowed)) {
         pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.DN_ATTRIBUTE_NOT_ALLOWED, 'high', 'DN attribute is not in the policy allowlist', { offset: component.start, attribute: component.attribute }), policy.maxFindings, state);
       }
-      if (sensitive.has(key) || sensitive.has(base)) {
+      if (matches(sensitive)) {
         pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.DN_SENSITIVE_ATTRIBUTE, policy.blockSensitiveAttributes ? 'high' : 'medium', 'DN attribute refers to a password, secret, token, or key attribute', { offset: component.start, attribute: component.attribute }), policy.maxFindings, state);
       }
       if (component.valueBytes.includes(0)) {
@@ -986,7 +1036,7 @@ return __exports;
 const __ldapcageModule4 = (() => {
 const { LDAPCAGE_ERROR_CODES, LDAPCAGE_FINDING_CODES, SEVERITY, LdapCageError } = __ldapcageModule0;
 const { resolvePolicy } = __ldapcageModule2;
-const { assertString, attributeBaseName, canonicalizeAttributeName, canonicalizeMatchingRule, controlOrBidiCodePoint, decodeUtf8, deepFreeze, hasBlockingFinding, hasControlOrBidi, isHexDigit, isPrototypePollutionName, makeFinding, normalizeScalar, nullObject, pushFinding, stringToBytes, validateAttributeDescription, validateMatchingRule } = __ldapcageModule1;
+const { assertString, attributeSecurityBaseName, attributeSecurityKeys, canonicalizeAttributeName, canonicalizeMatchingRule, controlOrBidiCodePoint, decodeUtf8, deepFreeze, hasBlockingFinding, hasControlOrBidi, isHexDigit, isPrototypePollutionName, makeFinding, normalizeScalar, nullObject, pushFinding, stringToBytes, validateAttributeDescription, validateMatchingRule } = __ldapcageModule1;
 const PARSER_INPUT_LIMIT = 1024 * 1024;
 const USER_IDENTIFIER_ATTRIBUTES = new Set(['uid', 'samaccountname', 'userprincipalname', 'mail', 'cn', 'dn', 'distinguishedname', 'employeeid', 'userid']);
 
@@ -1474,21 +1524,22 @@ function addPolicySet(policy, key) {
 function auditAttributes(node, policy, findings, state) {
   const attribute = node.attribute;
   if (attribute === null || attribute === undefined) return;
-  const key = node.attributeKey || canonicalizeAttributeName(attribute);
-  const base = attributeBaseName(attribute);
+  const keys = attributeSecurityKeys(attribute);
+  const base = attributeSecurityBaseName(attribute);
+  const matches = (set) => keys.some((key) => set.has(key));
   if (isPrototypePollutionName(base)) {
-    pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_PROTOTYPE_POLLUTION_ATTRIBUTE, 'critical', 'attribute name can mutate object prototypes in downstream JavaScript code', { offset: node.start, attribute }), policy.maxFindings, state);
+    pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_PROTOTYPE_POLLUTION_ATTRIBUTE, 'critical', 'attribute name can mutate object prototypes or object methods in downstream JavaScript code', { offset: node.start, attribute }), policy.maxFindings, state);
   }
   const denied = addPolicySet(policy, 'deniedAttributes');
   const allowed = policy.allowedAttributes === null ? null : addPolicySet(policy, 'allowedAttributes');
-  if (denied.has(key) || denied.has(base)) {
+  if (matches(denied)) {
     pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_ATTRIBUTE_DENIED, 'critical', 'attribute is denied by policy', { offset: node.start, attribute }), policy.maxFindings, state);
   }
-  if (allowed !== null && !allowed.has(key) && !allowed.has(base)) {
+  if (allowed !== null && !matches(allowed)) {
     pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_ATTRIBUTE_NOT_ALLOWED, 'high', 'attribute is not in the policy allowlist', { offset: node.start, attribute }), policy.maxFindings, state);
   }
   const sensitive = addPolicySet(policy, 'sensitiveAttributes');
-  if (sensitive.has(key) || sensitive.has(base)) {
+  if (matches(sensitive)) {
     let severity = policy.blockSensitiveAttributes ? 'high' : 'medium';
     if (node.type === 'presence') severity = 'critical';
     pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_SENSITIVE_ATTRIBUTE, severity, 'filter references a password, secret, token, or key attribute', { offset: node.start, attribute }), policy.maxFindings, state);
@@ -1511,9 +1562,14 @@ function auditValueSafety(node, policy, findings, state) {
   }
 }
 
+function decodedPieceLength(part) {
+  if (part.validUtf8 && part.value !== null) return Array.from(part.value).length;
+  return part.bytes.length;
+}
+
 function auditWildcardUse(node, policy, findings, state) {
   if (node.type === 'presence') {
-    const base = attributeBaseName(node.attribute);
+    const base = attributeSecurityBaseName(node.attribute);
     if (base === 'objectclass') {
       pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_TAUTOLOGY, policy.blockTautologies ? 'critical' : 'medium', 'objectClass presence is a directory-wide tautology', { offset: node.start, attribute: node.attribute }), policy.maxFindings, state);
     } else if (USER_IDENTIFIER_ATTRIBUTES.has(base)) {
@@ -1528,17 +1584,19 @@ function auditWildcardUse(node, policy, findings, state) {
   if (leading && !policy.allowLeadingWildcard) {
     pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_LEADING_WILDCARD, 'high', 'leading wildcard disables normal LDAP index use and is a common blind extraction primitive', { offset: node.valueStart, attribute: node.attribute }), policy.maxFindings, state);
   }
-  const pieces = [node.initial, ...node.middle, node.final].filter((part) => part !== null && part !== undefined);
-  const shortPieces = pieces.filter((part) => part.length <= 2).length;
+  const pieces = node.decodedPieces.filter((part) => part.bytes.length > 0);
+  const shortPieces = pieces.filter((part) => decodedPieceLength(part) <= 2).length;
   const sensitive = addPolicySet(policy, 'sensitiveAttributes');
-  const base = attributeBaseName(node.attribute);
-  const sensitiveTarget = sensitive.has(node.attributeKey) || sensitive.has(base);
+  const sensitiveTarget = attributeSecurityKeys(node.attribute).some((key) => sensitive.has(key));
   if ((wildcardCount >= 2 && shortPieces >= 2) || (sensitiveTarget && wildcardCount > 0)) {
     pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_BLIND_EXFILTRATION, sensitiveTarget ? 'critical' : 'high', 'substring wildcard pattern resembles incremental blind LDAP exfiltration', { offset: node.valueStart, attribute: node.attribute }), policy.maxFindings, state);
   }
 }
 
 function auditExtensible(node, policy, findings, state) {
+  if (node.attributeKey === null) {
+    pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_EXTENSIBLE_MATCH_NO_ATTRIBUTE, 'high', 'attribute-less extensible match can search every attribute and bypasses attribute allowlists', { offset: node.start, detail: { matchingRule: node.matchingRuleKey || undefined } }), policy.maxFindings, state);
+  }
   if (!policy.allowExtensibleMatch) {
     pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_EXTENSIBLE_MATCH_DENIED, 'high', 'extensible match is disabled by policy', { offset: node.start, attribute: node.attribute || undefined }), policy.maxFindings, state);
   }
@@ -1561,10 +1619,35 @@ function nodeIsPresence(node) {
   return node && node.type === 'presence';
 }
 
+function bytesEqual(left, right) {
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false;
+  }
+  return true;
+}
+
+function sameAssertionNode(left, right) {
+  if (!left || !right || left.type !== right.type) return false;
+  if (left.type === 'and' || left.type === 'or' || left.type === 'not') return false;
+  if (left.attributeKey !== right.attributeKey || left.operator !== right.operator) return false;
+  if (left.type === 'extensible') {
+    if (left.dnAttributes !== right.dnAttributes || left.matchingRuleKey !== right.matchingRuleKey) return false;
+  }
+  if (left.type === 'substring') {
+    if (left.wildcardCount !== right.wildcardCount || left.decodedPieces.length !== right.decodedPieces.length) return false;
+    for (let index = 0; index < left.decodedPieces.length; index += 1) {
+      if (!bytesEqual(left.decodedPieces[index].bytes, right.decodedPieces[index].bytes)) return false;
+    }
+    return true;
+  }
+  return bytesEqual(left.valueBytes, right.valueBytes);
+}
+
 function auditLogicalShapes(node, policy, findings, state) {
   if (!policy.blockTautologies) return;
   if (node.type === 'or') {
-    const objectClassPresence = node.children.some((child) => nodeIsPresence(child) && attributeBaseName(child.attribute) === 'objectclass');
+    const objectClassPresence = node.children.some((child) => nodeIsPresence(child) && attributeSecurityBaseName(child.attribute) === 'objectclass');
     if (objectClassPresence) {
       pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_TAUTOLOGY, 'critical', 'OR branch contains an objectClass presence tautology', { offset: node.start }), policy.maxFindings, state);
     }
@@ -1572,10 +1655,24 @@ function auditLogicalShapes(node, policy, findings, state) {
     if (presenceCount > 0) {
       pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_OR_BROADENS_SCOPE, presenceCount === node.children.length ? 'high' : 'medium', 'OR expression with a presence branch broadens the result set', { offset: node.start }), policy.maxFindings, state);
     }
+    let hasNegatedBranch = false;
+    let hasExactComplement = false;
+    for (const child of node.children) {
+      if (child.type !== 'not' || child.children.length !== 1) continue;
+      hasNegatedBranch = true;
+      const operand = child.children[0];
+      if (node.children.some((other) => other !== child && sameAssertionNode(other, operand))) hasExactComplement = true;
+    }
+    if (hasExactComplement) {
+      pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_TAUTOLOGY, 'critical', 'OR expression contains an assertion and its exact negation', { offset: node.start }), policy.maxFindings, state);
+    }
+    if (hasNegatedBranch) {
+      pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_OR_BROADENS_SCOPE, 'high', 'OR expression with a negated branch broadens the result set and is a common authentication bypass shape', { offset: node.start }), policy.maxFindings, state);
+    }
   }
   if (node.type === 'not' && node.children.length === 1) {
     const child = node.children[0];
-    if (nodeIsPresence(child) && attributeBaseName(child.attribute) === 'objectclass') {
+    if (nodeIsPresence(child) && attributeSecurityBaseName(child.attribute) === 'objectclass') {
       pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_NEGATED_TAUTOLOGY, 'high', 'negated objectClass presence is a negated tautology and usually indicates injected or generated filter logic', { offset: node.start }), policy.maxFindings, state);
     }
   }
@@ -1726,18 +1823,28 @@ function parsePort(text, offset) {
   return port;
 }
 
-function parseAuthority(authority, offsetBase) {
-  const decoded = percentDecodeText(authority, offsetBase);
-  const credentials = decoded.includes('@');
-  const hostport = credentials ? decoded.slice(decoded.lastIndexOf('@') + 1) : decoded;
-  let host = '';
+function validatePercentEscapes(text, offsetBase) {
+  for (let index = 0; index < text.length; index += 1) {
+    if (text[index] !== '%') continue;
+    if (index + 2 >= text.length || !isHexDigit(text[index + 1]) || !isHexDigit(text[index + 2])) {
+      throw urlSyntax('percent escape must contain two hexadecimal digits', offsetBase + index);
+    }
+    index += 2;
+  }
+}
+
+function parseAuthority(authority, offsetBase, scheme) {
+  validatePercentEscapes(authority, offsetBase);
+  const credentials = authority.includes('@');
+  const hostport = credentials ? authority.slice(authority.lastIndexOf('@') + 1) : authority;
+  let encodedHost = '';
   let port = null;
   let bracketed = false;
   if (hostport.startsWith('[')) {
     bracketed = true;
     const close = hostport.indexOf(']');
     if (close < 0) throw urlSyntax('IPv6 host literal is missing its closing bracket', offsetBase);
-    host = hostport.slice(1, close);
+    encodedHost = hostport.slice(1, close);
     const remainder = hostport.slice(close + 1);
     if (remainder !== '') {
       if (!remainder.startsWith(':')) throw urlSyntax('unexpected data after an IPv6 host literal', offsetBase + close);
@@ -1748,12 +1855,15 @@ function parseAuthority(authority, offsetBase) {
     if (colonCount > 1) throw urlSyntax('IPv6 literals in LDAP URLs must be enclosed in square brackets', offsetBase);
     if (colonCount === 1) {
       const split = hostport.lastIndexOf(':');
-      host = hostport.slice(0, split);
+      encodedHost = hostport.slice(0, split);
       port = parsePort(hostport.slice(split + 1), offsetBase + split + 1);
     } else {
-      host = hostport;
+      encodedHost = hostport;
     }
   }
+  if (scheme === 'ldapi' && bracketed) throw urlSyntax('ldapi socket paths must be percent encoded rather than bracketed IP literals', offsetBase);
+  if (scheme !== 'ldapi' && encodedHost.includes('%')) throw urlSyntax('ldap and ldaps hosts must be literal DNS names or IP addresses rather than percent encoded data', offsetBase);
+  const host = scheme === 'ldapi' ? percentDecodeText(encodedHost, offsetBase) : encodedHost;
   return { host, port, credentials, bracketed };
 }
 
@@ -1862,7 +1972,8 @@ function parseIPv6Literal(text) {
 }
 
 function classifyIPv4(value) {
-  if (value === 0xa9fea9fe) return { category: 'cloudMetadata', label: 'cloud metadata endpoint' };
+  if (value === 0xa9fea9fe) return { category: 'cloudMetadata', label: 'cloud instance metadata endpoint' };
+  if (value === 0xa9feaa17) return { category: 'cloudMetadata', label: 'EKS Pod Identity credential endpoint' };
   const first = Math.floor(value / 16777216);
   const second = Math.floor(value / 65536) % 256;
   const third = Math.floor(value / 256) % 256;
@@ -1885,6 +1996,9 @@ function ipv4FromGroups(left, right) {
 }
 
 function classifyIPv6(groups) {
+  if (groups[0] === 0xfd00 && groups[1] === 0x0ec2 && groups.slice(2, 7).every((group) => group === 0) && groups[7] === 0x23) {
+    return { category: 'cloudMetadata', label: 'EKS Pod Identity credential endpoint' };
+  }
   const allZero = groups.every((group) => group === 0);
   if (allZero) return { category: 'nonGlobal', label: 'IPv6 unspecified address' };
   if (groups.slice(0, 7).every((group) => group === 0) && groups[7] === 1) return { category: 'loopback', label: 'IPv6 loopback address' };
@@ -1990,7 +2104,7 @@ function parseLdapUrl(url) {
     if (index >= 0 && index < authorityEnd) authorityEnd = index;
   }
   const authorityText = url.slice(authorityStart, authorityEnd);
-  const authority = parseAuthority(authorityText, authorityStart);
+  const authority = parseAuthority(authorityText, authorityStart, scheme);
   const rest = url.slice(authorityEnd);
   if (rest.startsWith('?')) throw urlSyntax('LDAP URL query components require a slash before the question mark', authorityEnd);
   if (rest !== '' && !rest.startsWith('/')) throw urlSyntax('LDAP URL path must begin with a slash', authorityEnd);
@@ -2025,7 +2139,9 @@ function parseLdapUrl(url) {
   }
   const extensionText = pieces.length > 4 ? percentDecodeText(pieces[4], authorityEnd) : '';
   const extensions = parseExtensions(extensionText, authorityEnd);
-  const hostInfo = classifyHost(authority.host, authority.bracketed);
+  const hostInfo = scheme === 'ldapi'
+    ? { category: 'localSocket', label: 'local socket endpoint', host: authority.host, internationalized: false }
+    : classifyHost(authority.host, authority.bracketed);
   const result = nullObject();
   result.scheme = scheme;
   result.host = authority.host;
@@ -2111,8 +2227,23 @@ function auditLdapUrl(url, policyInput) {
   if (parsed.extensions.length > 0 && !policy.allowUrlExtensions) {
     pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.URL_EXTENSION_DENIED, 'high', 'LDAP URL extensions are disabled by policy', { detail: { count: parsed.extensions.length } }), policy.maxFindings, state);
   }
+  for (const extension of parsed.extensions) {
+    if (extension.critical && !policy.allowCriticalUrlExtensions) {
+      pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.URL_CRITICAL_EXTENSION_DENIED, 'high', 'critical LDAP URL extensions are blocked unless explicitly allowed because their semantics change the operation', { component: 'extension', detail: { type: extension.type } }), policy.maxFindings, state);
+    }
+    if ((extension.value !== null && hasControlOrBidi(extension.value)) || hasControlOrBidi(extension.type)) {
+      pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.URL_CONTROL_CHARACTER, 'high', 'LDAP URL extension contains a control or bidirectional formatting character after percent decoding', { component: 'extension', detail: { type: extension.type } }), policy.maxFindings, state);
+    }
+  }
   if (parsed.attributes.length > policy.maxUrlAttributes) {
     pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.URL_TOO_MANY_ATTRIBUTES, 'high', 'LDAP URL requested attribute count exceeds policy budget', { detail: { count: parsed.attributes.length, maximum: policy.maxUrlAttributes } }), policy.maxFindings, state);
+  }
+  if (parsed.host !== '' && hasControlOrBidi(parsed.host)) {
+    pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.URL_CONTROL_CHARACTER, 'high', 'LDAP URL host contains a control or bidirectional formatting character after percent decoding', { component: 'host' }), policy.maxFindings, state);
+  }
+  const defaultPort = parsed.scheme === 'ldap' ? 389 : parsed.scheme === 'ldaps' ? 636 : null;
+  if (parsed.port !== null && defaultPort !== null && parsed.port !== defaultPort) {
+    pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.URL_NONSTANDARD_PORT, 'low', 'LDAP URL uses a non-standard port that should be reviewed in SSRF-sensitive trust boundaries', { detail: { port: parsed.port, scheme: parsed.scheme } }), policy.maxFindings, state);
   }
   if (parsed.host !== '') pushHostFinding(parsed.hostInfo, policy, findings, state);
 

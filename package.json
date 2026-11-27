@@ -43,6 +43,7 @@
     "build:cjs": "node scripts/build-cjs.mjs",
     "check:cjs": "node scripts/build-cjs.mjs --check",
     "smoke": "node scripts/cli-smoke.mjs",
+    "check:types": "node scripts/check-types.mjs",
     "test": "node scripts/run-tests.mjs"
   },
   "engines": {

@@ -388,3 +388,64 @@ test('URL summary does not include credential user information', () => {
   assert.equal(JSON.stringify(report.url).includes('user'), false);
   assert.equal(JSON.stringify(report.url).includes('pass'), false);
 });
+
+test('valid percent encoded ldapi socket path can be explicitly allowed', () => {
+  const policy = createPolicy({ allowLdapi: true });
+  const report = auditLdapUrl('ldapi://%2Fvar%2Frun%2Fslapd/dc=x', policy);
+  assert.equal(report.safe, true);
+  assert.deepEqual(report.findings, []);
+});
+
+test('EKS IPv4 Pod Identity endpoint remains blocked when link-local hosts are allowed', () => {
+  const policy = createPolicy({ allowLinkLocalHosts: true });
+  const report = auditLdapUrl('ldaps://169.254.170.23/dc=x', policy);
+  assert.equal(report.safe, false);
+  assert.equal(hasFinding(report, 'LDAPCAGE_URL_CLOUD_METADATA'), true);
+});
+
+test('EKS IPv6 Pod Identity endpoint remains blocked when private hosts are allowed', () => {
+  const policy = createPolicy({ allowPrivateHosts: true });
+  const report = auditLdapUrl('ldaps://[fd00:ec2::23]/dc=x', policy);
+  assert.equal(report.safe, false);
+  assert.equal(hasFinding(report, 'LDAPCAGE_URL_CLOUD_METADATA'), true);
+});
+
+test('EKS IPv4 Pod Identity endpoint is blocked through IPv4-mapped IPv6', () => {
+  const report = auditLdapUrl('ldaps://[::ffff:169.254.170.23]/dc=x');
+  assert.equal(report.safe, false);
+  assert.equal(hasFinding(report, 'LDAPCAGE_URL_CLOUD_METADATA'), true);
+});
+
+test('percent encoded host delimiters are rejected instead of reparsed as host structure', () => {
+  assert.throws(() => parseLdapUrl('ldaps://example.com%3a636/dc=x'), { code: 'LDAPCAGE_URL_SYNTAX' });
+  const report = auditLdapUrl('ldaps://example.com%3a636/dc=x');
+  assert.equal(report.safe, false);
+  assert.equal(hasFinding(report, 'LDAPCAGE_URL_SYNTAX'), true);
+});
+
+test('percent encoded newline in an extension value is blocked after decoding', () => {
+  const report = auditLdapUrl('ldaps://example.com/dc=x??sub?(uid=x)?1.2.3=a%0Ab', 'directory');
+  assert.equal(report.safe, false);
+  assert.equal(hasFinding(report, 'LDAPCAGE_URL_CONTROL_CHARACTER'), true);
+});
+
+test('critical extension is blocked even when ordinary extensions are allowed', () => {
+  const report = auditLdapUrl('ldaps://example.com/dc=x??sub?(uid=x)?!2.5.4.0=x', 'directory');
+  assert.equal(report.safe, false);
+  assert.equal(hasFinding(report, 'LDAPCAGE_URL_CRITICAL_EXTENSION_DENIED'), true);
+});
+
+test('critical extension can be explicitly allowed', () => {
+  const policy = createPolicy({ name: 'directory', allowCriticalUrlExtensions: true });
+  const report = auditLdapUrl('ldaps://example.com/dc=x??sub?(uid=x)?!2.5.4.0=x', policy);
+  assert.equal(hasFinding(report, 'LDAPCAGE_URL_CRITICAL_EXTENSION_DENIED'), false);
+  assert.equal(report.safe, true);
+});
+
+test('non-standard ldap and ldaps ports are advisory but not blocking', () => {
+  const ldapsReport = auditLdapUrl('ldaps://example.com:443/dc=x');
+  assert.equal(hasFinding(ldapsReport, 'LDAPCAGE_URL_NONSTANDARD_PORT'), true);
+  assert.equal(ldapsReport.safe, true);
+  const ldapReport = auditLdapUrl('ldap://example.com:1389/dc=x', createPolicy({ allowCleartextLdap: true }));
+  assert.equal(hasFinding(ldapReport, 'LDAPCAGE_URL_NONSTANDARD_PORT'), true);
+});

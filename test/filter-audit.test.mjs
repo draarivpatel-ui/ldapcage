@@ -338,3 +338,84 @@ test('finding code list is stable for the classic injection shape', () => {
   assert.equal(codes.includes('LDAPCAGE_FILTER_WILDCARD_ONLY'), true);
   assert.equal(codes.includes('LDAPCAGE_FILTER_OR_BROADENS_SCOPE'), true);
 });
+
+test('numeric userPassword OID is denied and treated as sensitive', () => {
+  const equality = auditFilter('(2.5.4.35=x)', 'strict');
+  assert.equal(equality.safe, false);
+  assert.equal(hasFinding(equality, 'LDAPCAGE_FILTER_ATTRIBUTE_DENIED'), true);
+  assert.equal(hasFinding(equality, 'LDAPCAGE_FILTER_SENSITIVE_ATTRIBUTE'), true);
+  const presence = auditFilter('(2.5.4.35=*)', 'strict');
+  assert.equal(presence.safe, false);
+  assert.equal(presence.findings.find((item) => item.code === 'LDAPCAGE_FILTER_SENSITIVE_ATTRIBUTE').severity, 'critical');
+});
+
+test('numeric objectClass OID presence is a tautology', () => {
+  const report = auditFilter('(2.5.4.0=*)', 'strict');
+  assert.equal(report.safe, false);
+  assert.equal(hasFinding(report, 'LDAPCAGE_FILTER_TAUTOLOGY'), true);
+});
+
+test('numeric uid OID presence is wildcard-only identity logic', () => {
+  const report = auditFilter('(0.9.2342.19200300.100.1.1=*)', 'auth');
+  assert.equal(report.safe, false);
+  assert.equal(hasFinding(report, 'LDAPCAGE_FILTER_WILDCARD_ONLY'), true);
+});
+
+test('numeric OID denylist entry also covers the descriptor alias', () => {
+  const policy = createPolicy({ deniedAttributes: ['2.5.4.35'] });
+  const report = auditFilter('(userPassword=x)', policy);
+  assert.equal(report.safe, false);
+  assert.equal(hasFinding(report, 'LDAPCAGE_FILTER_ATTRIBUTE_DENIED'), true);
+});
+
+test('descriptor denylist entry also covers the numeric OID alias', () => {
+  const policy = createPolicy({ deniedAttributes: ['userPassword'] });
+  const report = auditFilter('(2.5.4.35=x)', policy);
+  assert.equal(report.safe, false);
+  assert.equal(hasFinding(report, 'LDAPCAGE_FILTER_ATTRIBUTE_DENIED'), true);
+});
+
+test('hex escapes cannot hide short substring blind exfiltration atoms', () => {
+  const report = auditFilter('(uid=*\\61*\\62*\\63*)', 'directory');
+  assert.equal(report.safe, false);
+  assert.equal(hasFinding(report, 'LDAPCAGE_FILTER_BLIND_EXFILTRATION'), true);
+});
+
+test('attribute-less extensible match is blocked even when extensible matching is enabled', () => {
+  const policy = createPolicy({ allowExtensibleMatch: true, deniedAttributes: [], allowedAttributes: ['uid'] });
+  const report = auditFilter('(:caseExactMatch:=secret)', policy);
+  assert.equal(report.safe, false);
+  assert.equal(hasFinding(report, 'LDAPCAGE_FILTER_EXTENSIBLE_MATCH_NO_ATTRIBUTE'), true);
+});
+
+test('attribute-less extensible match is blocked in directory policy', () => {
+  const report = auditFilter('(:caseExactMatch:=secret)', 'directory');
+  assert.equal(report.safe, false);
+  assert.equal(hasFinding(report, 'LDAPCAGE_FILTER_EXTENSIBLE_MATCH_NO_ATTRIBUTE'), true);
+});
+
+for (const attribute of ['toString', 'valueOf']) {
+  test('special object method attribute is critical: ' + attribute, () => {
+    const report = auditFilter('(' + attribute + '=x)');
+    assert.equal(report.safe, false);
+    assert.equal(hasFinding(report, 'LDAPCAGE_FILTER_PROTOTYPE_POLLUTION_ATTRIBUTE'), true);
+  });
+}
+
+test('OR with a negated branch is blocked as a broad authentication shape', () => {
+  const report = auditFilter('(|(uid=a)(!(uid=b)))', 'auth');
+  assert.equal(report.safe, false);
+  assert.equal(hasFinding(report, 'LDAPCAGE_FILTER_OR_BROADENS_SCOPE'), true);
+});
+
+test('OR with an exact positive and negated assertion is a tautology', () => {
+  const report = auditFilter('(|(uid=a)(!(uid=a)))', 'auth');
+  assert.equal(report.safe, false);
+  assert.equal(hasFinding(report, 'LDAPCAGE_FILTER_TAUTOLOGY'), true);
+});
+
+test('hex escaping does not defeat exact complement detection', () => {
+  const report = auditFilter('(|(uid=\\61)(!(uid=a)))', 'auth');
+  assert.equal(report.safe, false);
+  assert.equal(hasFinding(report, 'LDAPCAGE_FILTER_TAUTOLOGY'), true);
+});

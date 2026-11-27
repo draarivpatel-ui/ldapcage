@@ -1,6 +1,6 @@
 import { LDAPCAGE_ERROR_CODES, LDAPCAGE_FINDING_CODES, LdapCageError } from './errors.mjs';
 import { resolvePolicy } from './policy.mjs';
-import { assertString, attributeBaseName, bytesToHex, canonicalizeAttributeName, canonicalizeAttributeType, decodeUtf8, deepFreeze, hasBlockingFinding, hasControlOrBidi, isHexDigit, isPrototypePollutionName, makeFinding, normalizeScalar, nullObject, pushFinding, stringToBytes, validateAttributeType } from './util.mjs';
+import { assertString, attributeSecurityBaseName, attributeSecurityKeys, bytesToHex, canonicalizeAttributeType, decodeUtf8, deepFreeze, hasBlockingFinding, hasControlOrBidi, isHexDigit, isPrototypePollutionName, makeFinding, normalizeScalar, nullObject, pushFinding, stringToBytes, validateAttributeType } from './util.mjs';
 
 const PARSER_INPUT_LIMIT = 1024 * 1024;
 const ESCAPABLE_DN_CHARACTERS = new Set([' ', '"', '\\', '+', ',', ';', '<', '>', '=', '#']);
@@ -159,9 +159,9 @@ function canonicalByteValue(bytes) {
 
 function canonicalRdn(rdn) {
   return rdn.components
-    .map((component) => ({ key: component.attributeKey, hex: component.valueHex, bytes: component.valueBytes }))
+    .map((component) => ({ key: component.attributeKey, hex: component.valueHex, bytes: component.valueBytes, hexValue: component.hexValue }))
     .sort((left, right) => (left.key + '=' + left.hex).localeCompare(right.key + '=' + right.hex))
-    .map((component) => component.key + '=' + canonicalByteValue(component.bytes))
+    .map((component) => component.key + '=' + (component.hexValue ? '#' + component.hex.toUpperCase() : canonicalByteValue(component.bytes)))
     .join('+');
 }
 
@@ -203,7 +203,7 @@ export function escapeDnValue(value) {
 }
 
 function componentKey(component) {
-  return component.attributeKey + '=' + component.valueHex;
+  return component.attributeKey + '=' + (component.hexValue ? 'ber:' : 'string:') + component.valueHex;
 }
 
 function rdnEquals(left, right) {
@@ -241,18 +241,19 @@ function auditDnAttributes(parsed, policy, findings, state) {
   const sensitive = addPolicySet(policy, 'sensitiveAttributes');
   for (const rdn of parsed.rdns) {
     for (const component of rdn.components) {
-      const key = component.attributeKey;
-      const base = attributeBaseName(key);
+      const keys = attributeSecurityKeys(component.attribute);
+      const base = attributeSecurityBaseName(component.attribute);
+      const matches = (set) => keys.some((key) => set.has(key));
       if (isPrototypePollutionName(base)) {
-        pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.DN_PROTOTYPE_POLLUTION_ATTRIBUTE, 'critical', 'DN attribute name can mutate object prototypes in downstream JavaScript code', { offset: component.start, attribute: component.attribute }), policy.maxFindings, state);
+        pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.DN_PROTOTYPE_POLLUTION_ATTRIBUTE, 'critical', 'DN attribute name can mutate object prototypes or object methods in downstream JavaScript code', { offset: component.start, attribute: component.attribute }), policy.maxFindings, state);
       }
-      if (denied.has(key) || denied.has(base)) {
+      if (matches(denied)) {
         pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.DN_ATTRIBUTE_DENIED, 'critical', 'DN attribute is denied by policy', { offset: component.start, attribute: component.attribute }), policy.maxFindings, state);
       }
-      if (allowed !== null && !allowed.has(key) && !allowed.has(base)) {
+      if (allowed !== null && !matches(allowed)) {
         pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.DN_ATTRIBUTE_NOT_ALLOWED, 'high', 'DN attribute is not in the policy allowlist', { offset: component.start, attribute: component.attribute }), policy.maxFindings, state);
       }
-      if (sensitive.has(key) || sensitive.has(base)) {
+      if (matches(sensitive)) {
         pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.DN_SENSITIVE_ATTRIBUTE, policy.blockSensitiveAttributes ? 'high' : 'medium', 'DN attribute refers to a password, secret, token, or key attribute', { offset: component.start, attribute: component.attribute }), policy.maxFindings, state);
       }
       if (component.valueBytes.includes(0)) {

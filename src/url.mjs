@@ -45,18 +45,28 @@ function parsePort(text, offset) {
   return port;
 }
 
-function parseAuthority(authority, offsetBase) {
-  const decoded = percentDecodeText(authority, offsetBase);
-  const credentials = decoded.includes('@');
-  const hostport = credentials ? decoded.slice(decoded.lastIndexOf('@') + 1) : decoded;
-  let host = '';
+function validatePercentEscapes(text, offsetBase) {
+  for (let index = 0; index < text.length; index += 1) {
+    if (text[index] !== '%') continue;
+    if (index + 2 >= text.length || !isHexDigit(text[index + 1]) || !isHexDigit(text[index + 2])) {
+      throw urlSyntax('percent escape must contain two hexadecimal digits', offsetBase + index);
+    }
+    index += 2;
+  }
+}
+
+function parseAuthority(authority, offsetBase, scheme) {
+  validatePercentEscapes(authority, offsetBase);
+  const credentials = authority.includes('@');
+  const hostport = credentials ? authority.slice(authority.lastIndexOf('@') + 1) : authority;
+  let encodedHost = '';
   let port = null;
   let bracketed = false;
   if (hostport.startsWith('[')) {
     bracketed = true;
     const close = hostport.indexOf(']');
     if (close < 0) throw urlSyntax('IPv6 host literal is missing its closing bracket', offsetBase);
-    host = hostport.slice(1, close);
+    encodedHost = hostport.slice(1, close);
     const remainder = hostport.slice(close + 1);
     if (remainder !== '') {
       if (!remainder.startsWith(':')) throw urlSyntax('unexpected data after an IPv6 host literal', offsetBase + close);
@@ -67,12 +77,15 @@ function parseAuthority(authority, offsetBase) {
     if (colonCount > 1) throw urlSyntax('IPv6 literals in LDAP URLs must be enclosed in square brackets', offsetBase);
     if (colonCount === 1) {
       const split = hostport.lastIndexOf(':');
-      host = hostport.slice(0, split);
+      encodedHost = hostport.slice(0, split);
       port = parsePort(hostport.slice(split + 1), offsetBase + split + 1);
     } else {
-      host = hostport;
+      encodedHost = hostport;
     }
   }
+  if (scheme === 'ldapi' && bracketed) throw urlSyntax('ldapi socket paths must be percent encoded rather than bracketed IP literals', offsetBase);
+  if (scheme !== 'ldapi' && encodedHost.includes('%')) throw urlSyntax('ldap and ldaps hosts must be literal DNS names or IP addresses rather than percent encoded data', offsetBase);
+  const host = scheme === 'ldapi' ? percentDecodeText(encodedHost, offsetBase) : encodedHost;
   return { host, port, credentials, bracketed };
 }
 
@@ -181,7 +194,8 @@ function parseIPv6Literal(text) {
 }
 
 function classifyIPv4(value) {
-  if (value === 0xa9fea9fe) return { category: 'cloudMetadata', label: 'cloud metadata endpoint' };
+  if (value === 0xa9fea9fe) return { category: 'cloudMetadata', label: 'cloud instance metadata endpoint' };
+  if (value === 0xa9feaa17) return { category: 'cloudMetadata', label: 'EKS Pod Identity credential endpoint' };
   const first = Math.floor(value / 16777216);
   const second = Math.floor(value / 65536) % 256;
   const third = Math.floor(value / 256) % 256;
@@ -204,6 +218,9 @@ function ipv4FromGroups(left, right) {
 }
 
 function classifyIPv6(groups) {
+  if (groups[0] === 0xfd00 && groups[1] === 0x0ec2 && groups.slice(2, 7).every((group) => group === 0) && groups[7] === 0x23) {
+    return { category: 'cloudMetadata', label: 'EKS Pod Identity credential endpoint' };
+  }
   const allZero = groups.every((group) => group === 0);
   if (allZero) return { category: 'nonGlobal', label: 'IPv6 unspecified address' };
   if (groups.slice(0, 7).every((group) => group === 0) && groups[7] === 1) return { category: 'loopback', label: 'IPv6 loopback address' };
@@ -309,7 +326,7 @@ export function parseLdapUrl(url) {
     if (index >= 0 && index < authorityEnd) authorityEnd = index;
   }
   const authorityText = url.slice(authorityStart, authorityEnd);
-  const authority = parseAuthority(authorityText, authorityStart);
+  const authority = parseAuthority(authorityText, authorityStart, scheme);
   const rest = url.slice(authorityEnd);
   if (rest.startsWith('?')) throw urlSyntax('LDAP URL query components require a slash before the question mark', authorityEnd);
   if (rest !== '' && !rest.startsWith('/')) throw urlSyntax('LDAP URL path must begin with a slash', authorityEnd);
@@ -344,7 +361,9 @@ export function parseLdapUrl(url) {
   }
   const extensionText = pieces.length > 4 ? percentDecodeText(pieces[4], authorityEnd) : '';
   const extensions = parseExtensions(extensionText, authorityEnd);
-  const hostInfo = classifyHost(authority.host, authority.bracketed);
+  const hostInfo = scheme === 'ldapi'
+    ? { category: 'localSocket', label: 'local socket endpoint', host: authority.host, internationalized: false }
+    : classifyHost(authority.host, authority.bracketed);
   const result = nullObject();
   result.scheme = scheme;
   result.host = authority.host;
@@ -430,8 +449,23 @@ export function auditLdapUrl(url, policyInput) {
   if (parsed.extensions.length > 0 && !policy.allowUrlExtensions) {
     pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.URL_EXTENSION_DENIED, 'high', 'LDAP URL extensions are disabled by policy', { detail: { count: parsed.extensions.length } }), policy.maxFindings, state);
   }
+  for (const extension of parsed.extensions) {
+    if (extension.critical && !policy.allowCriticalUrlExtensions) {
+      pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.URL_CRITICAL_EXTENSION_DENIED, 'high', 'critical LDAP URL extensions are blocked unless explicitly allowed because their semantics change the operation', { component: 'extension', detail: { type: extension.type } }), policy.maxFindings, state);
+    }
+    if ((extension.value !== null && hasControlOrBidi(extension.value)) || hasControlOrBidi(extension.type)) {
+      pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.URL_CONTROL_CHARACTER, 'high', 'LDAP URL extension contains a control or bidirectional formatting character after percent decoding', { component: 'extension', detail: { type: extension.type } }), policy.maxFindings, state);
+    }
+  }
   if (parsed.attributes.length > policy.maxUrlAttributes) {
     pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.URL_TOO_MANY_ATTRIBUTES, 'high', 'LDAP URL requested attribute count exceeds policy budget', { detail: { count: parsed.attributes.length, maximum: policy.maxUrlAttributes } }), policy.maxFindings, state);
+  }
+  if (parsed.host !== '' && hasControlOrBidi(parsed.host)) {
+    pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.URL_CONTROL_CHARACTER, 'high', 'LDAP URL host contains a control or bidirectional formatting character after percent decoding', { component: 'host' }), policy.maxFindings, state);
+  }
+  const defaultPort = parsed.scheme === 'ldap' ? 389 : parsed.scheme === 'ldaps' ? 636 : null;
+  if (parsed.port !== null && defaultPort !== null && parsed.port !== defaultPort) {
+    pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.URL_NONSTANDARD_PORT, 'low', 'LDAP URL uses a non-standard port that should be reviewed in SSRF-sensitive trust boundaries', { detail: { port: parsed.port, scheme: parsed.scheme } }), policy.maxFindings, state);
   }
   if (parsed.host !== '') pushHostFinding(parsed.hostInfo, policy, findings, state);
 

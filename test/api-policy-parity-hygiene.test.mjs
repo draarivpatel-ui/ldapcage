@@ -336,39 +336,8 @@ test('TypeScript declarations contain no any or suppression comments', () => {
   assert.equal(text.includes('@ts-expect-error'), false);
 });
 
-test('TypeScript declarations compile in strict mode when tsc is available', (t) => {
-  const probe = spawnSync('tsc', ['--version'], { encoding: 'utf8' });
-  if (probe.error || probe.status !== 0) {
-    t.skip('tsc is not installed in this environment');
-    return;
-  }
-  const scratch = fs.mkdtempSync(path.join(process.platform === 'win32' ? process.env.TEMP : '/tmp', 'ldapcage-types-'));
-  try {
-    fs.copyFileSync(path.join(root, 'types', 'index.d.ts'), path.join(scratch, 'index.d.ts'));
-    fs.writeFileSync(path.join(scratch, 'check.ts'), [
-      'import { auditFilter, auditDn, auditLdapUrl, buildDn, buildFilter, createPolicy, escapeDnValue, escapeFilterValue, getPolicy, isDnWithinBase, ldapFilter, parseDn, parseFilter, parseLdapUrl, validateFilter, type LdapFilterAuditReport, type LdapPolicyOptions } from "./index";',
-      'const options: LdapPolicyOptions = { maxFilterDepth: 4, allowedAttributes: ["uid"] };',
-      'const report: LdapFilterAuditReport = auditFilter("(uid=alice)", options);',
-      'const safe: boolean = report.safe;',
-      'validateFilter("(uid=alice)");',
-      'const policy = createPolicy(options);',
-      'getPolicy("auth");',
-      'parseFilter("(uid=x)");',
-      'parseDn("uid=x,dc=x");',
-      'parseLdapUrl("ldaps://example.com/dc=x");',
-      'auditDn("uid=x,dc=x");',
-      'auditLdapUrl("ldaps://example.com/dc=x");',
-      'const one: string = escapeFilterValue("a*");',
-      'const two: string = escapeDnValue(" a");',
-      'const three: string = ldapFilter`(uid=${"x"})`;',
-      'const four: string = buildFilter("(uid={x})", { x: "x" });',
-      'const five: string = buildDn([{ uid: "x" }], "dc=x");',
-      'const within: boolean = isDnWithinBase(five, "dc=x");',
-      'console.log(safe, policy, one, two, three, four, within);'
-    ].join('\n'), 'utf8');
-    const result = spawnSync('tsc', ['--noEmit', '--strict', '--target', 'es2022', '--module', 'nodenext', '--moduleResolution', 'nodenext', 'check.ts'], { cwd: scratch, encoding: 'utf8' });
-    assert.equal(result.status, 0, result.stderr + result.stdout);
-  } finally {
-    fs.rmSync(scratch, { recursive: true, force: true });
-  }
+test('TypeScript declarations compile in strict mode when tsc is available', () => {
+  const result = spawnSync(process.execPath, [path.join(root, 'scripts', 'check-types.mjs')], { cwd: root, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
 });
+;

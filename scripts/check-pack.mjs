@@ -14,10 +14,12 @@ if (!packageJson.exports || packageJson.exports['.'].import !== './src/index.mjs
 if (!packageJson.exports || packageJson.exports['.'].require !== './cjs/index.cjs') errors.push('CJS export is incorrect');
 if (!packageJson.exports || packageJson.exports['.'].types !== './types/index.d.ts') errors.push('types export is incorrect');
 
-const packed = spawnSync('npm', ['pack', '--dry-run', '--json'], {
+const npmCommand = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+const packed = spawnSync(npmCommand, ['pack', '--dry-run', '--json'], {
   cwd: root,
   encoding: 'utf8',
-  env: { ...process.env, npm_config_store_dir: undefined }
+  env: { ...process.env, npm_config_store_dir: undefined },
+  shell: process.platform === 'win32'
 });
 if (packed.error) throw packed.error;
 if (packed.status !== 0) errors.push('npm pack --dry-run failed: ' + packed.stderr + packed.stdout);

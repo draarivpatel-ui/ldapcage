@@ -6,4 +6,4 @@ A distinguished name is a sequence of relative distinguished names. User input m
 
 `isDnWithinBase` compares complete RDNs as a suffix. It does not perform string prefix matching. For example, a child under `ou=users` is inside the users base, while a sibling under `ou=admins` is outside it. Multi-valued RDN components are compared as unordered sets.
 
-LDAP servers can use schema-specific matching rules for DN equality. This library intentionally uses exact canonical value bytes for containment. That is conservative for an authorization boundary because uncertain input is rejected rather than accepted.
+LDAP servers can use schema-specific matching rules for DN equality. This library intentionally uses exact canonical value bytes for containment. BER hexadecimal values are kept representationally distinct from string values, so bytes inside a `#` form are never reinterpreted as though they had been written as a normal string. That is conservative for an authorization boundary because uncertain input is rejected rather than accepted.

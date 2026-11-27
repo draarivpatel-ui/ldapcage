@@ -1,6 +1,6 @@
 import { LDAPCAGE_ERROR_CODES, LDAPCAGE_FINDING_CODES, SEVERITY, LdapCageError } from './errors.mjs';
 import { resolvePolicy } from './policy.mjs';
-import { assertString, attributeBaseName, canonicalizeAttributeName, canonicalizeMatchingRule, controlOrBidiCodePoint, decodeUtf8, deepFreeze, hasBlockingFinding, hasControlOrBidi, isHexDigit, isPrototypePollutionName, makeFinding, normalizeScalar, nullObject, pushFinding, stringToBytes, validateAttributeDescription, validateMatchingRule } from './util.mjs';
+import { assertString, attributeSecurityBaseName, attributeSecurityKeys, canonicalizeAttributeName, canonicalizeMatchingRule, controlOrBidiCodePoint, decodeUtf8, deepFreeze, hasBlockingFinding, hasControlOrBidi, isHexDigit, isPrototypePollutionName, makeFinding, normalizeScalar, nullObject, pushFinding, stringToBytes, validateAttributeDescription, validateMatchingRule } from './util.mjs';
 
 const PARSER_INPUT_LIMIT = 1024 * 1024;
 const USER_IDENTIFIER_ATTRIBUTES = new Set(['uid', 'samaccountname', 'userprincipalname', 'mail', 'cn', 'dn', 'distinguishedname', 'employeeid', 'userid']);
@@ -489,21 +489,22 @@ function addPolicySet(policy, key) {
 function auditAttributes(node, policy, findings, state) {
   const attribute = node.attribute;
   if (attribute === null || attribute === undefined) return;
-  const key = node.attributeKey || canonicalizeAttributeName(attribute);
-  const base = attributeBaseName(attribute);
+  const keys = attributeSecurityKeys(attribute);
+  const base = attributeSecurityBaseName(attribute);
+  const matches = (set) => keys.some((key) => set.has(key));
   if (isPrototypePollutionName(base)) {
-    pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_PROTOTYPE_POLLUTION_ATTRIBUTE, 'critical', 'attribute name can mutate object prototypes in downstream JavaScript code', { offset: node.start, attribute }), policy.maxFindings, state);
+    pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_PROTOTYPE_POLLUTION_ATTRIBUTE, 'critical', 'attribute name can mutate object prototypes or object methods in downstream JavaScript code', { offset: node.start, attribute }), policy.maxFindings, state);
   }
   const denied = addPolicySet(policy, 'deniedAttributes');
   const allowed = policy.allowedAttributes === null ? null : addPolicySet(policy, 'allowedAttributes');
-  if (denied.has(key) || denied.has(base)) {
+  if (matches(denied)) {
     pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_ATTRIBUTE_DENIED, 'critical', 'attribute is denied by policy', { offset: node.start, attribute }), policy.maxFindings, state);
   }
-  if (allowed !== null && !allowed.has(key) && !allowed.has(base)) {
+  if (allowed !== null && !matches(allowed)) {
     pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_ATTRIBUTE_NOT_ALLOWED, 'high', 'attribute is not in the policy allowlist', { offset: node.start, attribute }), policy.maxFindings, state);
   }
   const sensitive = addPolicySet(policy, 'sensitiveAttributes');
-  if (sensitive.has(key) || sensitive.has(base)) {
+  if (matches(sensitive)) {
     let severity = policy.blockSensitiveAttributes ? 'high' : 'medium';
     if (node.type === 'presence') severity = 'critical';
     pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_SENSITIVE_ATTRIBUTE, severity, 'filter references a password, secret, token, or key attribute', { offset: node.start, attribute }), policy.maxFindings, state);
@@ -526,9 +527,14 @@ function auditValueSafety(node, policy, findings, state) {
   }
 }
 
+function decodedPieceLength(part) {
+  if (part.validUtf8 && part.value !== null) return Array.from(part.value).length;
+  return part.bytes.length;
+}
+
 function auditWildcardUse(node, policy, findings, state) {
   if (node.type === 'presence') {
-    const base = attributeBaseName(node.attribute);
+    const base = attributeSecurityBaseName(node.attribute);
     if (base === 'objectclass') {
       pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_TAUTOLOGY, policy.blockTautologies ? 'critical' : 'medium', 'objectClass presence is a directory-wide tautology', { offset: node.start, attribute: node.attribute }), policy.maxFindings, state);
     } else if (USER_IDENTIFIER_ATTRIBUTES.has(base)) {
@@ -543,17 +549,19 @@ function auditWildcardUse(node, policy, findings, state) {
   if (leading && !policy.allowLeadingWildcard) {
     pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_LEADING_WILDCARD, 'high', 'leading wildcard disables normal LDAP index use and is a common blind extraction primitive', { offset: node.valueStart, attribute: node.attribute }), policy.maxFindings, state);
   }
-  const pieces = [node.initial, ...node.middle, node.final].filter((part) => part !== null && part !== undefined);
-  const shortPieces = pieces.filter((part) => part.length <= 2).length;
+  const pieces = node.decodedPieces.filter((part) => part.bytes.length > 0);
+  const shortPieces = pieces.filter((part) => decodedPieceLength(part) <= 2).length;
   const sensitive = addPolicySet(policy, 'sensitiveAttributes');
-  const base = attributeBaseName(node.attribute);
-  const sensitiveTarget = sensitive.has(node.attributeKey) || sensitive.has(base);
+  const sensitiveTarget = attributeSecurityKeys(node.attribute).some((key) => sensitive.has(key));
   if ((wildcardCount >= 2 && shortPieces >= 2) || (sensitiveTarget && wildcardCount > 0)) {
     pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_BLIND_EXFILTRATION, sensitiveTarget ? 'critical' : 'high', 'substring wildcard pattern resembles incremental blind LDAP exfiltration', { offset: node.valueStart, attribute: node.attribute }), policy.maxFindings, state);
   }
 }
 
 function auditExtensible(node, policy, findings, state) {
+  if (node.attributeKey === null) {
+    pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_EXTENSIBLE_MATCH_NO_ATTRIBUTE, 'high', 'attribute-less extensible match can search every attribute and bypasses attribute allowlists', { offset: node.start, detail: { matchingRule: node.matchingRuleKey || undefined } }), policy.maxFindings, state);
+  }
   if (!policy.allowExtensibleMatch) {
     pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_EXTENSIBLE_MATCH_DENIED, 'high', 'extensible match is disabled by policy', { offset: node.start, attribute: node.attribute || undefined }), policy.maxFindings, state);
   }
@@ -576,10 +584,35 @@ function nodeIsPresence(node) {
   return node && node.type === 'presence';
 }
 
+function bytesEqual(left, right) {
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false;
+  }
+  return true;
+}
+
+function sameAssertionNode(left, right) {
+  if (!left || !right || left.type !== right.type) return false;
+  if (left.type === 'and' || left.type === 'or' || left.type === 'not') return false;
+  if (left.attributeKey !== right.attributeKey || left.operator !== right.operator) return false;
+  if (left.type === 'extensible') {
+    if (left.dnAttributes !== right.dnAttributes || left.matchingRuleKey !== right.matchingRuleKey) return false;
+  }
+  if (left.type === 'substring') {
+    if (left.wildcardCount !== right.wildcardCount || left.decodedPieces.length !== right.decodedPieces.length) return false;
+    for (let index = 0; index < left.decodedPieces.length; index += 1) {
+      if (!bytesEqual(left.decodedPieces[index].bytes, right.decodedPieces[index].bytes)) return false;
+    }
+    return true;
+  }
+  return bytesEqual(left.valueBytes, right.valueBytes);
+}
+
 function auditLogicalShapes(node, policy, findings, state) {
   if (!policy.blockTautologies) return;
   if (node.type === 'or') {
-    const objectClassPresence = node.children.some((child) => nodeIsPresence(child) && attributeBaseName(child.attribute) === 'objectclass');
+    const objectClassPresence = node.children.some((child) => nodeIsPresence(child) && attributeSecurityBaseName(child.attribute) === 'objectclass');
     if (objectClassPresence) {
       pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_TAUTOLOGY, 'critical', 'OR branch contains an objectClass presence tautology', { offset: node.start }), policy.maxFindings, state);
     }
@@ -587,10 +620,24 @@ function auditLogicalShapes(node, policy, findings, state) {
     if (presenceCount > 0) {
       pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_OR_BROADENS_SCOPE, presenceCount === node.children.length ? 'high' : 'medium', 'OR expression with a presence branch broadens the result set', { offset: node.start }), policy.maxFindings, state);
     }
+    let hasNegatedBranch = false;
+    let hasExactComplement = false;
+    for (const child of node.children) {
+      if (child.type !== 'not' || child.children.length !== 1) continue;
+      hasNegatedBranch = true;
+      const operand = child.children[0];
+      if (node.children.some((other) => other !== child && sameAssertionNode(other, operand))) hasExactComplement = true;
+    }
+    if (hasExactComplement) {
+      pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_TAUTOLOGY, 'critical', 'OR expression contains an assertion and its exact negation', { offset: node.start }), policy.maxFindings, state);
+    }
+    if (hasNegatedBranch) {
+      pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_OR_BROADENS_SCOPE, 'high', 'OR expression with a negated branch broadens the result set and is a common authentication bypass shape', { offset: node.start }), policy.maxFindings, state);
+    }
   }
   if (node.type === 'not' && node.children.length === 1) {
     const child = node.children[0];
-    if (nodeIsPresence(child) && attributeBaseName(child.attribute) === 'objectclass') {
+    if (nodeIsPresence(child) && attributeSecurityBaseName(child.attribute) === 'objectclass') {
       pushFinding(findings, makeFinding(LDAPCAGE_FINDING_CODES.FILTER_NEGATED_TAUTOLOGY, 'high', 'negated objectClass presence is a negated tautology and usually indicates injected or generated filter logic', { offset: node.start }), policy.maxFindings, state);
     }
   }

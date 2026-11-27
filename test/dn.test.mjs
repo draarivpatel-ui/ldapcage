@@ -405,3 +405,38 @@ test('DN audit output is deeply frozen', () => {
   assert.equal(Object.isFrozen(report.findings), true);
   assert.equal(Object.isFrozen(report.metrics), true);
 });
+
+test('numeric userPassword OID in DN is denied and treated as sensitive', () => {
+  const report = auditDn('2.5.4.35=x,dc=x', 'strict');
+  assert.equal(report.safe, false);
+  assert.equal(hasFinding(report, 'LDAPCAGE_DN_ATTRIBUTE_DENIED'), true);
+  assert.equal(hasFinding(report, 'LDAPCAGE_DN_SENSITIVE_ATTRIBUTE'), true);
+});
+
+test('numeric OID denylist entry covers the descriptor alias in DN audit', () => {
+  const policy = createPolicy({ deniedAttributes: ['2.5.4.35'] });
+  const report = auditDn('userPassword=x,dc=x', policy);
+  assert.equal(report.safe, false);
+  assert.equal(hasFinding(report, 'LDAPCAGE_DN_ATTRIBUTE_DENIED'), true);
+});
+
+test('BER hexadecimal DN form remains distinct in canonical output', () => {
+  const parsed = parseDn('cn=#4869,dc=x');
+  assert.equal(parsed.canonical, 'cn=#4869,dc=x');
+  const ber = parseDn('cn=#04024869,dc=x');
+  assert.equal(ber.canonical, 'cn=#04024869,dc=x');
+});
+
+test('BER hexadecimal DN form never equals a string form in containment', () => {
+  assert.equal(isDnWithinBase('uid=a,cn=#4869,dc=x', 'cn=Hi,dc=x'), false);
+  assert.equal(isDnWithinBase('uid=a,cn=#4869,dc=x', 'cn=#4869,dc=x'), true);
+  assert.equal(isDnWithinBase('uid=a,cn=#04024869,dc=x', 'cn=Hi,dc=x'), false);
+});
+
+for (const attribute of ['toString', 'valueOf']) {
+  test('special object method DN attribute is critical: ' + attribute, () => {
+    const report = auditDn(attribute + '=x,dc=x');
+    assert.equal(report.safe, false);
+    assert.equal(hasFinding(report, 'LDAPCAGE_DN_PROTOTYPE_POLLUTION_ATTRIBUTE'), true);
+  });
+}

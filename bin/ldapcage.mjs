@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync } from 'node:fs';
+import { readSync } from 'node:fs';
 import { auditFilter, auditDn, auditLdapUrl, escapeFilterValue, escapeDnValue, isDnWithinBase } from '../src/index.mjs';
 
 const USAGE = [
@@ -24,6 +24,7 @@ function neutralizeTerminal(value) {
     if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) continue;
     if (code === 0x061c || code === 0x200e || code === 0x200f) continue;
     if (code >= 0x202a && code <= 0x202e) continue;
+    if (code === 0x2028 || code === 0x2029) continue;
     if (code >= 0x2066 && code <= 0x2069) continue;
     output += character;
   }
@@ -67,9 +68,30 @@ function parseOptions(args, allowPolicy) {
   return { positional, policy, json };
 }
 
+const MAX_STDIN_BYTES = 1024 * 1024;
+
+function readStdinLimited() {
+  const chunks = [];
+  const buffer = Buffer.allocUnsafe(65536);
+  let total = 0;
+  for (;;) {
+    let bytesRead;
+    try {
+      bytesRead = readSync(0, buffer, 0, buffer.length, null);
+    } catch (error) {
+      throw new Error('standard input could not be read synchronously: ' + (error && error.message ? error.message : String(error)));
+    }
+    if (bytesRead === 0) break;
+    total += bytesRead;
+    if (total > MAX_STDIN_BYTES) throw new Error('standard input exceeds the 1048576 byte limit');
+    chunks.push(Buffer.from(buffer.subarray(0, bytesRead)));
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
 function readInput(value) {
   if (value !== '-') return value;
-  return readFileSync(0, 'utf8').replace(/\r?\n$/, '');
+  return readStdinLimited().replace(/\r?\n$/, '');
 }
 
 function printAudit(report, json) {

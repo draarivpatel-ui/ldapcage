@@ -29,6 +29,9 @@ jobs:
       - name: Run CLI smoke test
         shell: bash
         run: node scripts/cli-smoke.mjs
+      - name: Validate strict TypeScript declarations
+        shell: bash
+        run: node scripts/check-types.mjs
       - name: Verify package tarball contents
         shell: bash
         run: npm pack --dry-run
